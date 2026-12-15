@@ -1,0 +1,49 @@
+# Environment files and credentials. Keep checked-in templates such as .env.example.
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Local databases and uploaded evidence.
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-*
+**/uploads/**
+*.pdf
+
+# Local vector store data.
+**/qdrant/
+**/qdrant_storage/
+
+# Python environments, bytecode, and test/tool caches.
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# JavaScript dependencies, build output, and tool caches.
+node_modules/
+dist/
+dist-ssr/
+coverage/
+.vite/
+.next/
+
+# Logs and local editor/OS files.
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.local
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
