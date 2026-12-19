@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.config import BASE_DIR, CORS_ORIGINS, QDRANT_PATH, UPLOAD_DIR
+from app.config import BASE_DIR, CORS_ORIGINS, QDRANT_MODE, QDRANT_PATH, UPLOAD_DIR
 from app.routes.assistant import router as assistant_router
 from app.database.database import create_tables
 from app.routes.documents import router as documents_router
@@ -16,17 +16,23 @@ from app.routes.compliance import router as compliance_router, seed_controls
 from app.routes.findings import router as findings_router
 from app.routes.reports import router as reports_router
 from app.database.database import SessionLocal
+from app.services.indexing_service import close_qdrant_client, get_qdrant_client
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     (BASE_DIR / "data").mkdir(parents=True, exist_ok=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    QDRANT_PATH.mkdir(parents=True, exist_ok=True)
+    if QDRANT_MODE == "embedded":
+        QDRANT_PATH.mkdir(parents=True, exist_ok=True)
     create_tables()
     with SessionLocal() as db:
         seed_controls(db)
-    yield
+    get_qdrant_client()
+    try:
+        yield
+    finally:
+        close_qdrant_client()
 
 
 app = FastAPI(title="ArkSpace API", version="0.1.0", lifespan=lifespan)

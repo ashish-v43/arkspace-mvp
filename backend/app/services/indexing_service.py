@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException, status
@@ -20,11 +21,21 @@ from qdrant_client.models import (
 )
 from sqlalchemy.orm import Session
 
-from app.config import EMBEDDING_MODEL, QDRANT_COLLECTION, QDRANT_PATH, UPLOAD_DIR
+from app.config import (
+    EMBEDDING_MODEL,
+    QDRANT_API_KEY,
+    QDRANT_COLLECTION,
+    QDRANT_MODE,
+    QDRANT_PATH,
+    QDRANT_URL,
+    UPLOAD_DIR,
+)
 from app.database.models import Document, DocumentSummary
 
 CHUNK_SIZE_TOKENS = 500
 CHUNK_OVERLAP_TOKENS = 75
+_QDRANT_CLIENT: QdrantClient | None = None
+_QDRANT_CLIENT_LOCK = Lock()
 
 
 @dataclass(frozen=True)
@@ -100,10 +111,32 @@ def get_embedding_model():
         ) from error
 
 
-@lru_cache(maxsize=1)
 def get_qdrant_client() -> QdrantClient:
-    QDRANT_PATH.mkdir(parents=True, exist_ok=True)
-    return QdrantClient(path=str(QDRANT_PATH))
+    global _QDRANT_CLIENT
+    with _QDRANT_CLIENT_LOCK:
+        if _QDRANT_CLIENT is None:
+            if QDRANT_MODE == "embedded":
+                QDRANT_PATH.mkdir(parents=True, exist_ok=True)
+                _QDRANT_CLIENT = QdrantClient(path=str(QDRANT_PATH))
+            elif QDRANT_MODE == "server":
+                if not QDRANT_URL:
+                    raise RuntimeError("QDRANT_URL must be set when QDRANT_MODE=server.")
+                client_options = {"url": QDRANT_URL}
+                if QDRANT_API_KEY:
+                    client_options["api_key"] = QDRANT_API_KEY
+                _QDRANT_CLIENT = QdrantClient(**client_options)
+            else:
+                raise RuntimeError("QDRANT_MODE must be either 'embedded' or 'server'.")
+        return _QDRANT_CLIENT
+
+
+def close_qdrant_client() -> None:
+    """Close the process-wide client when the application shuts down."""
+    global _QDRANT_CLIENT
+    with _QDRANT_CLIENT_LOCK:
+        if _QDRANT_CLIENT is not None:
+            _QDRANT_CLIENT.close()
+            _QDRANT_CLIENT = None
 
 
 def _embed_texts(texts: list[str]) -> list[list[float]]:

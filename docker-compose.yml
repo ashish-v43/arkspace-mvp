@@ -1,0 +1,81 @@
+name: arkspace-stage2
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.4
+    restart: unless-stopped
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    expose:
+      - "6333"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    env_file:
+      - path: ./backend/.env.docker
+        required: false
+    environment:
+      DATABASE_URL: sqlite:////app/data/arkspace.db
+      UPLOAD_DIR: /app/uploads
+      MAX_UPLOAD_SIZE_BYTES: "10485760"
+      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173
+      QDRANT_MODE: server
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_COLLECTION: arkspace_document_chunks
+      EMBEDDING_MODEL: sentence-transformers/all-MiniLM-L6-v2
+      FASTEMBED_CACHE_PATH: /app/cache/fastembed
+      RETRIEVAL_SCORE_THRESHOLD: "0.35"
+      GROQ_MODEL: openai/gpt-oss-20b
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - sqlite_data:/app/data
+      - uploaded_pdfs:/app/uploads
+      - fastembed_cache:/app/cache/fastembed
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+      start_period: 30s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: http://localhost:8000
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:4173:80"
+
+volumes:
+  sqlite_data:
+    name: arkspace_stage2_sqlite_data
+  uploaded_pdfs:
+    name: arkspace_stage2_uploaded_pdfs
+  qdrant_storage:
+    name: arkspace_stage2_qdrant_storage
+  fastembed_cache:
+    name: arkspace_stage2_fastembed_cache

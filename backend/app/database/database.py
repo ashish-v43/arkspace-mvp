@@ -23,21 +23,40 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
 def create_tables() -> None:
-    # Ensure new module models are registered before create_all on existing databases.
+    # Ensure all current models are registered before creating any missing tables.
     from app.database import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
-    document_columns = {column["name"] for column in inspect(engine).get_columns("documents")}
-    if "content_hash" not in document_columns:
-        with engine.begin() as connection:
+    migrate_document_schema(engine)
+
+
+def migrate_document_schema(target_engine) -> None:
+    """Idempotently add document columns introduced after the original schema.
+
+    This migration only adds nullable/defaulted metadata and backfills timestamps;
+    it does not drop, rename, or rewrite existing document data.
+    """
+    columns = {column["name"] for column in inspect(target_engine).get_columns("documents")}
+    dialect = target_engine.dialect.name
+    if dialect not in {"sqlite", "postgresql"}:
+        raise RuntimeError(f"Document schema migration is unsupported for database dialect: {dialect}.")
+
+    with target_engine.begin() as connection:
+        if "content_hash" not in columns:
             connection.execute(text("ALTER TABLE documents ADD COLUMN content_hash VARCHAR(64)"))
-    # Add document metadata to existing SQLite databases without dropping user data.
-    if engine.dialect.name == "sqlite":
-        columns = {column["name"] for column in inspect(engine).get_columns("documents")}
-        with engine.begin() as connection:
-            if "category" not in columns:
-                connection.execute(text("ALTER TABLE documents ADD COLUMN category VARCHAR(50) NOT NULL DEFAULT 'Other'"))
-            if "description" not in columns:
-                connection.execute(text("ALTER TABLE documents ADD COLUMN description VARCHAR(2000) NOT NULL DEFAULT ''"))
-            if "last_updated_at" not in columns:
-                connection.execute(text("ALTER TABLE documents ADD COLUMN last_updated_at DATETIME"))
-                connection.execute(text("UPDATE documents SET last_updated_at = uploaded_at WHERE last_updated_at IS NULL"))
+        if "category" not in columns:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN category VARCHAR(50) NOT NULL DEFAULT 'Other'"))
+        if "description" not in columns:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN description VARCHAR(2000) NOT NULL DEFAULT ''"))
+        if "last_updated_at" not in columns:
+            timestamp_type = "TIMESTAMP WITH TIME ZONE" if dialect == "postgresql" else "DATETIME"
+            connection.execute(text(f"ALTER TABLE documents ADD COLUMN last_updated_at {timestamp_type}"))
+        connection.execute(text(
+            "UPDATE documents SET last_updated_at = uploaded_at WHERE last_updated_at IS NULL"
+        ))
+        if dialect == "postgresql":
+            connection.execute(text(
+                "ALTER TABLE documents ALTER COLUMN last_updated_at SET DEFAULT CURRENT_TIMESTAMP"
+            ))
+            connection.execute(text(
+                "ALTER TABLE documents ALTER COLUMN last_updated_at SET NOT NULL"
+            ))
