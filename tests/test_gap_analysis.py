@@ -16,6 +16,7 @@ from app.services.assistant_service import (
     retrieve_control_evidence,
 )
 from app.services.gap_analysis_service import build_gap_items, gap_summary
+from app.services.vector_store import VectorMatch
 
 
 def control(control_id, status=None, evidence=()):
@@ -73,10 +74,12 @@ class GapAnalysisTests(unittest.TestCase):
         )
 
     def mock_qdrant(self, points):
-        client = Mock()
-        client.collection_exists.return_value = True
-        client.query_points.return_value = SimpleNamespace(points=points)
-        return patch("app.services.assistant_service.get_qdrant_client", return_value=client), client
+        store = Mock()
+        store.search.return_value = [
+            VectorMatch(str(index), point.payload, point.score)
+            for index, point in enumerate(points)
+        ]
+        return patch("app.services.assistant_service.get_vector_store", return_value=store), store
 
     def test_control_retrieval_returns_linked_document_evidence_and_qdrant_filter(self):
         linked = Document(id="linked-1", filename="linked-1.pdf", stored_filename="linked-1.pdf",
@@ -87,10 +90,8 @@ class GapAnalysisTests(unittest.TestCase):
             evidence = retrieve_control_evidence(self.db, "policy question", [linked.id])
 
         self.assertEqual([(item.document_id, item.page_number) for item in evidence], [("linked-1", 3)])
-        query_filter = client.query_points.call_args.kwargs["query_filter"]
-        self.assertEqual(query_filter.must[0].key, "document_id")
-        self.assertEqual(query_filter.must[0].match.any, ["linked-1"])
-        self.assertEqual(client.query_points.call_args.kwargs["score_threshold"], 0.35)
+        self.assertEqual(client.search.call_args.kwargs["document_ids"], {"linked-1"})
+        self.assertEqual(client.search.call_args.kwargs["score_threshold"], 0.35)
 
     def test_unlinked_high_score_evidence_is_excluded_from_analysis_and_citations(self):
         linked = Document(id="linked-1", filename="linked-1.pdf", stored_filename="linked-1.pdf",
@@ -126,8 +127,7 @@ class GapAnalysisTests(unittest.TestCase):
             evidence = retrieve_control_evidence(self.db, "policy question", [item.id for item in documents])
 
         self.assertEqual({item.document_id for item in evidence}, {"linked-1", "linked-2"})
-        self.assertEqual(client.query_points.call_args.kwargs["query_filter"].must[0].match.any,
-                         ["linked-1", "linked-2"])
+        self.assertEqual(client.search.call_args.kwargs["document_ids"], {"linked-1", "linked-2"})
 
     def test_no_linked_documents_returns_safe_abstention_without_vector_query(self):
         self.add_control_and_documents([])
@@ -138,7 +138,7 @@ class GapAnalysisTests(unittest.TestCase):
         self.assertTrue(result["abstained"])
         self.assertEqual(result["citations"], [])
         self.assertIn("No relevant indexed evidence", result["analysis"])
-        client.query_points.assert_not_called()
+        client.search.assert_not_called()
 
     def test_linked_but_unindexed_documents_return_safe_abstention(self):
         linked = Document(id="uploaded-1", filename="uploaded-1.pdf", stored_filename="uploaded-1.pdf",
@@ -148,10 +148,10 @@ class GapAnalysisTests(unittest.TestCase):
         with context:
             result = analyze_control_gap("A.5.1", self.db)
 
-        self.assertTrue(result["abstained"])
+            self.assertTrue(result["abstained"])
         self.assertEqual(result["citations"], [])
         self.assertIn("Link and index supporting documents", result["analysis"])
-        client.query_points.assert_not_called()
+        client.search.assert_not_called()
 
     def test_identifies_assessment_gap_missing_evidence_and_unresolved_finding(self):
         linked_doc = SimpleNamespace(id="doc-1", filename="policy.pdf", processing_status="indexed")

@@ -16,6 +16,10 @@
 **/qdrant/
 **/qdrant_storage/
 
+# One-time migration exports, staged vector stores, and private safety backups.
+migration-safety/
+**/backups/
+
 # Python environments, bytecode, and test/tool caches.
 .venv/
 venv/

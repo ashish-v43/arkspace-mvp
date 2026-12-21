@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import sha256
 from functools import lru_cache
-from pathlib import Path
+from io import BytesIO
 from threading import Lock
 from uuid import NAMESPACE_URL, uuid5
 
@@ -11,26 +11,21 @@ from fastapi import HTTPException, status
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 from qdrant_client import QdrantClient
-from qdrant_client.models import (
-    Distance,
-    FieldCondition,
-    Filter,
-    MatchValue,
-    PointStruct,
-    VectorParams,
-)
+from qdrant_client.models import Distance, VectorParams
 from sqlalchemy.orm import Session
 
 from app.config import (
     EMBEDDING_MODEL,
+    FASTEMBED_CACHE_PATH,
     QDRANT_API_KEY,
     QDRANT_COLLECTION,
     QDRANT_MODE,
     QDRANT_PATH,
     QDRANT_URL,
-    UPLOAD_DIR,
 )
 from app.database.models import Document, DocumentSummary
+from app.services.file_storage import get_file_storage
+from app.services.vector_store import VECTOR_DIMENSION, VectorPoint, get_vector_store
 
 CHUNK_SIZE_TOKENS = 500
 CHUNK_OVERLAP_TOKENS = 75
@@ -53,10 +48,10 @@ class TextChunk:
     text: str
 
 
-def extract_pdf_pages(pdf_path: Path) -> list[ExtractedPage]:
+def extract_pdf_pages(contents: bytes) -> list[ExtractedPage]:
     """Extract text per source PDF page; page numbers remain one-based."""
     try:
-        reader = PdfReader(pdf_path)
+        reader = PdfReader(BytesIO(contents))
         pages = [
             ExtractedPage(page_number=index, text=(page.extract_text() or "").strip())
             for index, page in enumerate(reader.pages, start=1)
@@ -102,7 +97,8 @@ def get_embedding_model():
     try:
         from fastembed import TextEmbedding
 
-        return TextEmbedding(model_name=EMBEDDING_MODEL)
+        FASTEMBED_CACHE_PATH.mkdir(parents=True, exist_ok=True)
+        return TextEmbedding(model_name=EMBEDDING_MODEL, cache_dir=str(FASTEMBED_CACHE_PATH))
     except ImportError as error:
         raise RuntimeError("FastEmbed is not installed. Install backend requirements first.") from error
     except Exception as error:
@@ -166,49 +162,38 @@ def _point_id(chunk: TextChunk) -> str:
     return str(uuid5(NAMESPACE_URL, f"arkspace:{chunk.document_id}:{chunk.chunk_id}"))
 
 
-def delete_document_vectors(document_id: str) -> None:
-    client = get_qdrant_client()
-    if not client.collection_exists(QDRANT_COLLECTION):
-        return
-    document_filter = Filter(
-        must=[FieldCondition(key="document_id", match=MatchValue(value=document_id))]
-    )
-    client.delete(collection_name=QDRANT_COLLECTION, points_selector=document_filter, wait=True)
+def delete_document_vectors(document_id: str, db: Session | None = None) -> None:
+    get_vector_store().delete_document_vectors(db, document_id)
 
 
 def index_document(db: Session, document: Document) -> tuple[int, int]:
-    pdf_path = UPLOAD_DIR / document.stored_filename
-    if not pdf_path.is_file():
+    try:
+        contents = get_file_storage().read(document.stored_filename)
+    except FileNotFoundError:
         raise FileNotFoundError("The stored PDF file could not be found.")
 
-    pages = extract_pdf_pages(pdf_path)
-    current_hash = sha256(pdf_path.read_bytes()).hexdigest()
+    pages = extract_pdf_pages(contents)
+    current_hash = sha256(contents).hexdigest()
     chunks = build_chunks(document, pages)
     vectors = _embed_texts([chunk.text for chunk in chunks])
     if len(vectors) != len(chunks):
         raise ValueError("The embedding model returned an unexpected number of vectors.")
+    if any(len(vector) != VECTOR_DIMENSION for vector in vectors):
+        raise ValueError(f"The embedding model must return {VECTOR_DIMENSION}-dimensional vectors.")
 
-    client = get_qdrant_client()
-    _ensure_collection(client, len(vectors[0]))
-    delete_document_vectors(document.id)
-    client.upsert(
-        collection_name=QDRANT_COLLECTION,
-        points=[
-            PointStruct(
-                id=_point_id(chunk),
-                vector=vector,
-                payload={
-                    "document_id": chunk.document_id,
-                    "filename": chunk.filename,
-                    "page_number": chunk.page_number,
-                    "chunk_id": chunk.chunk_id,
-                    "text": chunk.text,
-                },
-            )
-            for chunk, vector in zip(chunks, vectors, strict=True)
-        ],
-        wait=True,
-    )
+    points = [
+        VectorPoint(
+            point_id=_point_id(chunk),
+            document_id=chunk.document_id,
+            filename=chunk.filename,
+            page_number=chunk.page_number,
+            chunk_id=chunk.chunk_id,
+            text=chunk.text,
+            vector=vector,
+        )
+        for chunk, vector in zip(chunks, vectors, strict=True)
+    ]
+    get_vector_store().upsert_document(db, document.id, points)
     document.processing_status = "indexed"
     if document.content_hash != current_hash:
         db.query(DocumentSummary).filter_by(document_id=document.id).delete()

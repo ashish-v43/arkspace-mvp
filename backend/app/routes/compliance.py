@@ -9,6 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 
 from app.database.database import SessionLocal
+from app.config import AUTO_SEED_CONTROLS, READ_ONLY_MODE
 from app.database.models import ComplianceControl, ControlAssessment, Document, Finding
 from app.services.assistant_service import (
     AssistantConfigurationError, GroqProviderError, INSUFFICIENT_EVIDENCE_MESSAGE,
@@ -88,7 +89,8 @@ def load_control(db: Session, control_id: str) -> ComplianceControl:
 
 @router.get("/controls")
 def list_controls(db: Session = Depends(get_db)) -> list[dict]:
-    seed_controls(db)
+    if AUTO_SEED_CONTROLS and not READ_ONLY_MODE:
+        seed_controls(db)
     controls = db.query(ComplianceControl).options(selectinload(ComplianceControl.assessment)).all()
     controls.sort(key=lambda item: (item.id.split(".")[0], *(int(part) for part in item.id.split(".")[1:])))
     return [control_data(control) for control in controls]
@@ -105,7 +107,8 @@ def get_control(control_id: str, db: Session = Depends(get_db)) -> dict:
 
 @router.get("/gaps")
 def list_gap_analysis(db: Session = Depends(get_db)) -> dict:
-    seed_controls(db)
+    if AUTO_SEED_CONTROLS and not READ_ONLY_MODE:
+        seed_controls(db)
     controls = db.query(ComplianceControl).options(
         selectinload(ComplianceControl.assessment),
         selectinload(ComplianceControl.evidence_documents),
@@ -216,7 +219,8 @@ def remove_evidence(control_id: str, document_id: str, db: Session = Depends(get
 
 @router.get("/summary")
 def assessment_summary(db: Session = Depends(get_db)) -> dict[str, int]:
-    seed_controls(db)
+    if AUTO_SEED_CONTROLS and not READ_ONLY_MODE:
+        seed_controls(db)
     counts = {row[0]: row[1] for row in db.query(ControlAssessment.status, func.count(ControlAssessment.control_id)).group_by(ControlAssessment.status).all()}
     total = db.query(func.count(ComplianceControl.id)).scalar() or 0
     return {"total": total, "not_assessed": total - sum(

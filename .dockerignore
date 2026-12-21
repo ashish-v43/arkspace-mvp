@@ -30,4 +30,6 @@ frontend/**
 tests/**
 docs/**
 deployment/**
+**/backups/**
+migration-safety/**
 *.log

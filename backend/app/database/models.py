@@ -86,7 +86,7 @@ class Finding(Base):
     __tablename__ = "findings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    finding_id: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    finding_id: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(String(4000), nullable=False)
     control_id: Mapped[str] = mapped_column(String(20), ForeignKey("compliance_controls.id", ondelete="RESTRICT"), nullable=False, index=True)

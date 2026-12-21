@@ -11,8 +11,9 @@ from pypdf.errors import PdfReadError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import MAX_UPLOAD_SIZE_BYTES, UPLOAD_DIR
+from app.config import MAX_UPLOAD_SIZE_BYTES
 from app.database.models import Document
+from app.services.file_storage import get_file_storage
 
 
 def _bad_request(detail: str) -> HTTPException:
@@ -50,13 +51,12 @@ def extract_pdf_text(contents: bytes) -> str:
 
 
 def save_document(db: Session, filename: str, contents: bytes, extracted_text: str) -> Document:
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     document_id = str(uuid4())
     stored_filename = f"{document_id}.pdf"
-    target = UPLOAD_DIR / stored_filename
+    storage = get_file_storage()
 
     try:
-        target.write_bytes(contents)
+        storage.save(stored_filename, contents)
         document = Document(
             id=document_id,
             filename=Path(filename).name,
@@ -72,8 +72,10 @@ def save_document(db: Session, filename: str, contents: bytes, extracted_text: s
         return document
     except Exception:
         db.rollback()
-        if target.exists():
-            target.unlink()
+        try:
+            storage.delete(stored_filename)
+        except Exception:
+            pass
         raise
 
 
@@ -82,18 +84,19 @@ def list_documents(db: Session) -> list[Document]:
 
 
 def delete_document(db: Session, document: Document) -> None:
-    """Remove vectors first, then the DB row, and finally the local PDF if present."""
+    """Persist a retryable deletion state, remove external data, then the DB row."""
     from app.services.indexing_service import delete_document_vectors
 
-    delete_document_vectors(document.id)
-    stored_path = UPLOAD_DIR / document.stored_filename
+    if document.processing_status != "deleting":
+        document.processing_status = "deleting"
+        db.commit()
+
+    # Keep the row in `deleting` until both external systems confirm removal.
+    # Repeated DELETE requests safely retry these idempotent operations.
+    get_file_storage().delete(document.stored_filename)
+    delete_document_vectors(document.id, db)
     db.delete(document)
     db.commit()
-    try:
-        stored_path.unlink(missing_ok=True)
-    except OSError:
-        # The source record and vectors are gone; a stale local file is safe to clean up later.
-        pass
 
 
 def update_document_metadata(db: Session, document: Document, category: str, description: str) -> Document:

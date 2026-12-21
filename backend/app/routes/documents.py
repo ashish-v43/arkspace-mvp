@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.database.database import SessionLocal
+from app.config import READ_ONLY_MODE
 from app.database.models import Document
 from app.services.document_service import (
     delete_document,
@@ -92,7 +93,7 @@ def get_document_summary(document_id: str, db: Session = Depends(get_db)) -> Sum
         raise HTTPException(status_code=404, detail="Document not found.")
     if document.processing_status != "indexed":
         raise HTTPException(status_code=409, detail="Only successfully indexed documents can be summarized.")
-    row = get_current_summary(db, document)
+    row = get_current_summary(db, document, purge_stale=not READ_ONLY_MODE)
     if row is None:
         raise HTTPException(status_code=404, detail="No current summary exists for this document.")
     return summary_response(row)
@@ -162,6 +163,8 @@ def index_uploaded_document(document_id: str, db: Session = Depends(get_db)) -> 
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    if document.processing_status == "deleting":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Document deletion is pending; retry deletion first.")
 
     try:
         document.processing_status = "indexing"

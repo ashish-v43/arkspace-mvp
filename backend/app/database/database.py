@@ -12,6 +12,23 @@ class Base(DeclarativeBase):
 
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args)
+
+
+def _set_postgresql_transaction_timezone(connection) -> None:
+    """Keep timestamp reads and date-facing API behavior consistent in every transaction."""
+    connection.exec_driver_sql("SET LOCAL TIME ZONE 'UTC'")
+
+
+def _configure_postgresql_timezone(target_engine) -> bool:
+    """Set UTC at each SQLAlchemy transaction start, including pooled checkouts."""
+    if target_engine.dialect.name != "postgresql":
+        return False
+    event.listen(target_engine, "begin", _set_postgresql_transaction_timezone)
+    return True
+
+
+_configure_postgresql_timezone(engine)
+
 if DATABASE_URL.startswith("sqlite"):
     @event.listens_for(engine, "connect")
     def enable_sqlite_foreign_keys(connection, _record) -> None:

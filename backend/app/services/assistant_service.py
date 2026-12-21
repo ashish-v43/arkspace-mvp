@@ -4,13 +4,13 @@ import logging
 from dataclasses import dataclass
 from typing import Iterable
 
-from qdrant_client.models import FieldCondition, Filter, MatchAny
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import GROQ_API_KEY, GROQ_MODEL, QDRANT_COLLECTION, RETRIEVAL_SCORE_THRESHOLD
+from app.config import GROQ_API_KEY, GROQ_MODEL, RETRIEVAL_SCORE_THRESHOLD
 from app.database.models import Document
-from app.services.indexing_service import _embed_texts, get_qdrant_client
+from app.services.indexing_service import _embed_texts
+from app.services.vector_store import get_vector_store
 
 RETRIEVAL_LIMIT = 4
 RETRIEVAL_CANDIDATE_LIMIT = 12
@@ -60,29 +60,14 @@ def _retrieve_evidence(
         if not indexed_ids:
             return []
 
-    client = get_qdrant_client()
-    if not client.collection_exists(QDRANT_COLLECTION):
-        return []
-
     vector = _embed_texts([question])[0]
-    query_filter = None
-    if indexed_ids is not None:
-        query_filter = Filter(
-            must=[
-                FieldCondition(
-                    key="document_id",
-                    match=MatchAny(any=sorted(indexed_ids)),
-                )
-            ]
-        )
-    results = client.query_points(
-        collection_name=QDRANT_COLLECTION,
-        query=vector,
+    results = get_vector_store().search(
+        db,
+        vector,
         limit=RETRIEVAL_CANDIDATE_LIMIT,
-        with_payload=True,
         score_threshold=RETRIEVAL_SCORE_THRESHOLD,
-        query_filter=query_filter,
-    ).points
+        document_ids=indexed_ids if allowed_document_ids is not None else None,
+    )
     if not results:
         return []
 

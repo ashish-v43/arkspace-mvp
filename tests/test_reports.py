@@ -58,6 +58,7 @@ class ReportExecutiveSummaryTests(unittest.TestCase):
         self.assertIn("checkpoint=generation_failed", logs)
         self.assertNotIn("test-secret", logs)
         self.assertNotIn("ISO/IEC 27001:2022", logs)
+        self.assertNotIn("provider unavailable", logs)
 
     def test_length_terminated_response_is_failed_and_not_cached(self):
         completion = SimpleNamespace(choices=[SimpleNamespace(

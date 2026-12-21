@@ -28,12 +28,9 @@ def _exception_metadata(error: Exception) -> dict[str, Any]:
     body = getattr(error, "body", None)
     provider_error = body.get("error", body) if isinstance(body, dict) else None
     code = provider_error.get("code") if isinstance(provider_error, dict) else None
-    message = provider_error.get("message") if isinstance(provider_error, dict) else None
-    safe_message = str(message or getattr(error, "message", "") or type(error).__name__)
-    if GROQ_API_KEY:
-        safe_message = safe_message.replace(GROQ_API_KEY, "[redacted]")
+    known_codes = {"service_unavailable", "rate_limit_exceeded", "json_validate_failed", "model_not_found"}
     return {"exception_type": type(error).__name__, "http_status": status_code,
-            "provider_code": code, "message": safe_message[:300]}
+            "provider_code": code if code in known_codes else "other" if code else None}
 
 
 def _control_sort(control: ComplianceControl) -> tuple:
