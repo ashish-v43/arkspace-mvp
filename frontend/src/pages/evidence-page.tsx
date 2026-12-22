@@ -21,8 +21,26 @@ import { formatDate, formatDateTime } from '@/lib/format'
 import { Eye, FileUp, LoaderCircle, Pencil, RotateCw, Search, Trash2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-const statuses = ['all', 'uploaded', 'indexed', 'failed'] as const
-type StatusFilter = (typeof statuses)[number]
+export const documentStatusFilters = [
+  { value: 'all', label: 'All statuses' },
+  { value: 'uploaded', label: 'Uploaded' },
+  { value: 'indexed', label: 'Indexed' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'deleting', label: 'Deletion pending' },
+] as const
+type StatusFilter = (typeof documentStatusFilters)[number]['value']
+
+export function filterDocumentsByStatus(
+  documents: ApiDocument[],
+  status: StatusFilter,
+  query = '',
+): ApiDocument[] {
+  const needle = query.trim().toLowerCase()
+  return documents.filter((item) => {
+    const matchesQuery = item.filename.toLowerCase().includes(needle)
+    return matchesQuery && (status === 'all' || item.processing_status === status)
+  })
+}
 
 export function EvidencePage() {
   const fileInput = useRef<HTMLInputElement>(null)
@@ -44,11 +62,7 @@ export function EvidencePage() {
   const [summaryError, setSummaryError] = useState<string | null>(null)
 
   const visibleDocuments = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return documents.filter((item) => {
-      const matchesQuery = item.filename.toLowerCase().includes(needle)
-      return matchesQuery && (status === 'all' || item.processing_status === status)
-    })
+    return filterDocumentsByStatus(documents, status, query)
   }, [documents, query, status])
 
   async function refresh() {
@@ -253,10 +267,9 @@ export function EvidencePage() {
             onChange={(event) => setStatus(event.target.value as StatusFilter)}
             className="sm:w-44"
           >
-            <option value="all">All statuses</option>
-            <option value="uploaded">Uploaded</option>
-            <option value="indexed">Indexed</option>
-            <option value="failed">Failed</option>
+            {documentStatusFilters.map(({ value, label }) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
           </Select>
         </div>
         {loading ? (

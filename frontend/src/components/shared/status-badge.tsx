@@ -23,6 +23,7 @@ const processingStatusMeta: Record<string, { label: string; tone: Tone }> = {
   uploaded: { label: 'Uploaded', tone: 'info' },
   indexed: { label: 'Indexed', tone: 'good' },
   failed: { label: 'Failed', tone: 'bad' },
+  deleting: { label: 'Deletion pending', tone: 'info' },
 }
 
 export function DocumentStatusBadge({ status }: { status: DocumentStatus }) {
